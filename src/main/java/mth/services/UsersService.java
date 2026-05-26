@@ -6,7 +6,9 @@ import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import mth.models.Student;
 import mth.models.Users;
+import mth.repository.StudentRepository;
 import mth.repository.UsersRepository;
 
 @Service
@@ -16,6 +18,9 @@ public class UsersService {
 	
 	@Autowired
 	JwtService JWT;
+
+	@Autowired
+	StudentRepository SR;
 	
 	
 	
@@ -32,12 +37,18 @@ public class UsersService {
 			}
 			else
 			{
-				U.setRole(1);		//Setting default role to the new user
+				// Use the role from request, but restrict signup to Teacher(1) and Student(2) only
+				// Admin(0) must be created directly via SQL for security
+				int requestedRole = U.getRole();
+				if(requestedRole < 1 || requestedRole > 2) {
+					U.setRole(1);  // Default to Teacher if invalid role
+				}
 				U.setStatus(1);		//Make the status of the user as active
 				
 				UR.save(U);			//Insert into the database table (users)
 				
 				response.put("code", 200);
+				response.put("role", U.getRole());
 				response.put("message", "User account has been created.");
 			}
 		}catch(Exception e)
@@ -53,11 +64,34 @@ public class UsersService {
 		Map<String, Object> response = new HashMap<>();
 		try
 		{
-			Object role = UR.validateCredentials(data.get("username").toString(), data.get("password").toString()); 	//Validate user name and password
-			if(role != null)
+			Object roleFromDb = UR.validateCredentials(data.get("username").toString(), data.get("password").toString()); 	//Validate user name and password
+			if(roleFromDb != null)
 			{
+				int dbRole = Integer.parseInt(roleFromDb.toString());
+				
+				// If role parameter is provided, check it matches; otherwise auto-detect
+				if(data.containsKey("role")) {
+					int selectedRole = Integer.parseInt(data.get("role").toString());
+					if(dbRole != selectedRole)
+					{
+						String roleName = selectedRole == 0 ? "Admin" : selectedRole == 1 ? "Teacher" : "Student";
+						response.put("code", 403);
+						response.put("message", "Access denied. This account is not registered as " + roleName + ".");
+						return response;
+					}
+				}
+				
 				response.put("code", 200);
-				response.put("jwt", JWT.generateJWT(data.get("username"), role)); //Generate JWT token and return as response
+				response.put("role", dbRole);
+				response.put("jwt", JWT.generateJWT(data.get("username"), roleFromDb)); //Generate JWT token and return as response
+
+				// If student, look up their student record ID by email
+				if(dbRole == 2) {
+					Student student = SR.findByEmail(data.get("username").toString());
+					if(student != null) {
+						response.put("studentId", student.getId());
+					}
+				}
 			}
 			else
 			{
